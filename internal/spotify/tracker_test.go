@@ -198,31 +198,95 @@ func TestTracker_Start_Stop(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	mockTracksRepo := NewMocktracksRepo(ctrl)
 	mockSpotifyClient := NewMockspotifyClient(ctrl)
-	tracker := spotify.NewTracker(mockTracksRepo, time.Duration(50)*time.Millisecond).
+	tracker := spotify.NewTracker(mockTracksRepo, 20*time.Millisecond).
 		WithSpotifyClient(mockSpotifyClient)
 
 	assert.Equal(t, "stopped", tracker.Status())
 	assert.False(t, tracker.IsRunning())
 
+	fetched := make(chan struct{})
 	mockTracksRepo.EXPECT().
 		GetLastPlayedTrackTime(gomock.Any()).
 		Return(time.Now(), nil).
-		Times(2)
-
+		AnyTimes()
 	mockSpotifyClient.EXPECT().
 		PlayerRecentlyPlayedOpt(gomock.Any(), gomock.Any()).
-		Return([]spotifyclient.RecentlyPlayedItem{}, nil).
-		Times(2)
+		DoAndReturn(func(context.Context, *spotifyclient.RecentlyPlayedOptions) ([]spotifyclient.RecentlyPlayedItem, error) {
+			select {
+			case <-fetched:
+			default:
+				close(fetched)
+			}
+			return []spotifyclient.RecentlyPlayedItem{}, nil
+		}).
+		AnyTimes()
 
-	tracker.Start()
+	assert.NoError(t, tracker.Start())
 	assert.True(t, tracker.IsRunning())
-	tracker.Start() // consecutive start calls should be no-op
+	assert.NoError(t, tracker.Start()) // consecutive start calls should be no-op
 	assert.True(t, tracker.IsRunning())
 	assert.Equal(t, "running", tracker.Status())
 
-	time.Sleep(50 * time.Millisecond)
+	select {
+	case <-fetched:
+	case <-time.After(time.Second):
+		t.Fatal("tracker did not fetch after start")
+	}
+
 	tracker.Stop()
 	assert.False(t, tracker.IsRunning())
+	assert.Equal(t, "stopped", tracker.Status())
+}
 
+func TestTracker_StartWithoutClient(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	repo := NewMocktracksRepo(ctrl)
+	tracker := spotify.NewTracker(repo, time.Hour)
+
+	err := tracker.Start()
+	assert.ErrorIs(t, err, spotify.ErrSpotifyClientNotInitialized)
+	assert.False(t, tracker.IsRunning())
+	assert.Equal(t, "uninitialized", tracker.Status())
+
+	err = tracker.SaveRecentlyPlayedTracks(t.Context())
+	assert.ErrorIs(t, err, spotify.ErrSpotifyClientNotInitialized)
+
+	done := make(chan struct{})
+	go func() {
+		tracker.Stop()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("Stop blocked with no loop running")
+	}
+}
+
+func TestTracker_InitializeThenStart(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	repo := NewMocktracksRepo(ctrl)
+	client := NewMockspotifyClient(ctrl)
+	tracker := spotify.NewTracker(repo, time.Hour)
+
+	assert.ErrorIs(t, tracker.Start(), spotify.ErrSpotifyClientNotInitialized)
+	assert.Equal(t, "uninitialized", tracker.Status())
+
+	repo.EXPECT().
+		GetLastPlayedTrackTime(gomock.Any()).
+		Return(time.Now(), nil).
+		AnyTimes()
+	client.EXPECT().
+		PlayerRecentlyPlayedOpt(gomock.Any(), gomock.Any()).
+		Return(nil, nil).
+		AnyTimes()
+
+	tracker.WithSpotifyClient(client)
+	assert.Equal(t, "stopped", tracker.Status())
+	tracker.Stop()
+	assert.NoError(t, tracker.Start())
+	assert.Equal(t, "running", tracker.Status())
+	tracker.Stop()
+	assert.False(t, tracker.IsRunning())
 	assert.Equal(t, "stopped", tracker.Status())
 }

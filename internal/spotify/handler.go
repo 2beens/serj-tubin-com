@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -133,11 +134,15 @@ func (h *Handler) AuthRedirect(w http.ResponseWriter, r *http.Request) {
 			log.Debugf("authenticated as: %s\n", u.DisplayName)
 		}
 
-		h.tracker.Stop()
+		// Attach the client before Stop. Stop used to run first and could block
+		// forever when Start had marked the tracker running without a loop.
 		h.tracker = h.tracker.WithSpotifyClient(client)
-
-		// start the tracker
-		h.tracker.Start()
+		h.tracker.Stop()
+		if startErr := h.tracker.Start(); startErr != nil {
+			err = errors.Join(err, startErr)
+			log.Errorf("failed to start spotify tracker: %s", startErr)
+			return
+		}
 		log.Debugln("spotify tracker started")
 	}()
 }
@@ -157,7 +162,17 @@ func (h *Handler) GetTrackerStatus(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) StartTracker(w http.ResponseWriter, r *http.Request) {
 	_, span := tracing.GlobalTracer.Start(r.Context(), "spotify.handler.startTracker")
 	defer span.End()
-	h.tracker.Start()
+	if err := h.tracker.Start(); err != nil {
+		status := http.StatusInternalServerError
+		if errors.Is(err, ErrSpotifyClientNotInitialized) {
+			status = http.StatusBadRequest
+		}
+		pkg.SendJsonResponse(w, status, TrackerStatusResponse{
+			Status:  h.tracker.Status(),
+			Message: err.Error(),
+		})
+		return
+	}
 	pkg.SendJsonResponse(w, http.StatusOK, TrackerStatusResponse{Status: "started"})
 }
 
@@ -186,7 +201,11 @@ func (h *Handler) Run(w http.ResponseWriter, r *http.Request) {
 	ctx, span := tracing.GlobalTracer.Start(r.Context(), "spotify.handler.run")
 	defer span.End()
 
-	if !h.tracker.isRunning {
+	if !h.tracker.hasClient() {
+		http.Error(w, "spotify client is not initialized; authenticate first", http.StatusBadRequest)
+		return
+	}
+	if !h.tracker.IsRunning() {
 		http.Error(w, "tracker not running", http.StatusBadRequest)
 		return
 	}

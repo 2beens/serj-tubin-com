@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -24,23 +25,29 @@ type spotifyClient interface {
 	PlayerRecentlyPlayedOpt(ctx context.Context, opt *spotify.RecentlyPlayedOptions) ([]spotify.RecentlyPlayedItem, error)
 }
 
-type signal struct{}
+const (
+	statusUninitialized = "uninitialized"
+	statusRunning       = "running"
+	statusStopped       = "stopped"
+)
 
-// Tracker is a struct that fires at every interval (e.g. 24 hours, at midnight),
-// fetches the logged-in user's recently played tracks and saves them to the database.
-// The user is actually - me!
+// ErrSpotifyClientNotInitialized is returned when the tracker is used before
+// the Spotify OAuth callback has attached a client. A process restart clears that client.
+var ErrSpotifyClientNotInitialized = errors.New("spotify client is not initialized")
+
+// Tracker fires at every interval, fetches the logged-in user's recently played
+// tracks and saves them to the database.
 type Tracker struct {
-	// tracksRepo is the repository used to interact with the database.
-	repo tracksRepo
-	// client is the Spotify client used to interact with the Spotify API.
-	client spotifyClient
-	// isRunning is a flag that indicates whether the tracker is running or not.
-	isRunning bool
-	// fireIntervalMinutes is the interval at which the tracker will fire.
+	mu sync.Mutex
+
+	repo                 tracksRepo
+	client               spotifyClient
+	running              bool
+	stopping             bool
+	cancel               context.CancelFunc
 	fireInterval         time.Duration
 	periodicCheckEnabled bool
 	wg                   sync.WaitGroup
-	stopCh               chan signal
 }
 
 func NewTracker(
@@ -49,49 +56,74 @@ func NewTracker(
 ) *Tracker {
 	return &Tracker{
 		repo:                 repo,
-		isRunning:            false,
 		fireInterval:         fireInterval,
-		stopCh:               make(chan signal),
 		periodicCheckEnabled: true,
 	}
 }
 
 func (t *Tracker) WithSpotifyClient(client spotifyClient) *Tracker {
+	t.mu.Lock()
 	t.client = client
+	t.mu.Unlock()
 	return t
 }
 
 func (t *Tracker) IsRunning() bool {
-	return t.isRunning
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.running
+}
+
+func (t *Tracker) hasClient() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.client != nil
 }
 
 func (t *Tracker) Status() string {
-	if t.isRunning {
-		return "running"
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.client == nil {
+		return statusUninitialized
 	}
-	return "stopped"
+	if t.running {
+		return statusRunning
+	}
+	return statusStopped
 }
 
 func (t *Tracker) Stop() {
-	if !t.isRunning {
+	t.mu.Lock()
+	if !t.running {
+		t.mu.Unlock()
 		return
 	}
+	t.stopping = true
+	cancel := t.cancel
+	t.mu.Unlock()
 
-	// send a signal to stop the tracker loop
-	t.stopCh <- signal{}
-	// wait for the tracker to stop
+	cancel()
 	t.wg.Wait()
-	t.isRunning = false
+
+	t.mu.Lock()
+	t.running = false
+	t.stopping = false
+	t.cancel = nil
+	t.mu.Unlock()
 	log.Debugf("tracker stopped")
 }
 
 func (t *Tracker) EnablePeriodicCheck() {
+	t.mu.Lock()
 	t.periodicCheckEnabled = true
+	t.mu.Unlock()
 	log.Debugln("periodic check enabled")
 }
 
 func (t *Tracker) DisablePeriodicCheck() {
+	t.mu.Lock()
 	t.periodicCheckEnabled = false
+	t.mu.Unlock()
 	log.Debugln("periodic check disabled")
 }
 
@@ -102,52 +134,97 @@ func (t *Tracker) PeriodicStatusCheck() {
 	// we can use fireInterval as the interval for the status check as well, why not
 	for {
 		time.Sleep(t.fireInterval)
+		t.mu.Lock()
+		periodic := t.periodicCheckEnabled
+		running := t.running
+		hasClient := t.client != nil
+		t.mu.Unlock()
 		// I still want to be able to suppress this if it starts annoying me while on vacation
-		if !t.periodicCheckEnabled {
+		if !periodic {
 			continue
 		}
-		if !t.isRunning {
+		if !running {
 			log.Errorf("[spotify tracker] not running")
 		}
-		if t.client == nil {
+		if !hasClient {
 			log.Errorf("[spotify tracker] spotify client is nil")
 		}
 	}
 }
 
-// Start starts the tracker loop. The tracker will fire at the interval specified
-// in the fireIntervalMinutes field. It will also start the first iteration immediately.
-func (t *Tracker) Start() {
-	if t.isRunning {
-		return
+// Start starts the tracker loop. The first fetch runs inside the loop, so a missing
+// client or a failed fetch cannot leave the tracker marked running with no goroutine.
+func (t *Tracker) Start() error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	if t.client == nil {
+		return ErrSpotifyClientNotInitialized
+	}
+	if t.running || t.stopping {
+		return nil
 	}
 
-	t.isRunning = true
-	t.wg.Add(1)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.cancel = cancel
+	t.running = true
+	t.wg.Go(func() { t.loop(ctx) })
+	log.Debugf("starting tracker loop, next fire in: %s", t.fireInterval)
+	return nil
+}
 
-	log.Debugf("starting tracker loop and first iteration, next fire in: %s", t.fireInterval)
-	if err := t.SaveRecentlyPlayedTracks(context.Background()); err != nil {
-		log.Errorf("failed to save (some) recently played tracks: %s", err)
-	}
-
-	go func() {
-		defer t.wg.Done()
-
-		for {
-			select {
-			case <-t.stopCh:
+func (t *Tracker) loop(ctx context.Context) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			log.Errorf("[spotify tracker] loop panicked: %v\n%s", recovered, debug.Stack())
+			t.mu.Lock()
+			// Stop owns the flag while it waits. Clearing it here would let Start
+			// launch a second loop that Stop's Wait would then block on forever.
+			if t.stopping {
+				t.mu.Unlock()
 				return
-			case <-time.After(t.fireInterval):
-				log.Debugf("tracker tick, saving recently played tracks ...")
-				ctx, span := tracing.GlobalTracer.Start(context.Background(), "spotify.tracker.tick")
-				err := t.SaveRecentlyPlayedTracks(ctx)
-				if err != nil {
-					log.Errorf("failed to save (some) recently played tracks: %s", err)
-				}
-				tracing.EndSpanWithErrCheck(span, err)
+			}
+			t.running = false
+			cancel := t.cancel
+			t.cancel = nil
+			t.mu.Unlock()
+			if cancel != nil {
+				cancel()
 			}
 		}
 	}()
+
+	t.saveOnce(ctx)
+
+	ticker := time.NewTicker(t.fireInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			log.Debugf("tracker tick, saving recently played tracks ...")
+			t.saveOnce(ctx)
+		}
+	}
+}
+
+func (t *Tracker) saveOnce(ctx context.Context) {
+	ctx, span := tracing.GlobalTracer.Start(ctx, "spotify.tracker.tick")
+	err := t.SaveRecentlyPlayedTracks(ctx)
+	if err != nil {
+		log.Errorf("failed to save (some) recently played tracks: %s", err)
+	}
+	tracing.EndSpanWithErrCheck(span, err)
+}
+
+func (t *Tracker) spotifyClient() (spotifyClient, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.client == nil {
+		return nil, ErrSpotifyClientNotInitialized
+	}
+	return t.client, nil
 }
 
 func (t *Tracker) SaveRecentlyPlayedTracks(ctx context.Context) (err error) {
@@ -155,6 +232,11 @@ func (t *Tracker) SaveRecentlyPlayedTracks(ctx context.Context) (err error) {
 	defer func() {
 		tracing.EndSpanWithErrCheck(span, err)
 	}()
+
+	client, err := t.spotifyClient()
+	if err != nil {
+		return err
+	}
 
 	lastPlayedTrackTime, err := t.repo.GetLastPlayedTrackTime(ctx)
 	if err != nil {
@@ -177,7 +259,7 @@ func (t *Tracker) SaveRecentlyPlayedTracks(ctx context.Context) (err error) {
 		Limit:        35,
 	}
 
-	tracks, err := t.client.PlayerRecentlyPlayedOpt(ctx, &ops)
+	tracks, err := client.PlayerRecentlyPlayedOpt(ctx, &ops)
 	if err != nil {
 		return fmt.Errorf("get recently played tracks: %w", err)
 	}
