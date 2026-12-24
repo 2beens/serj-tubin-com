@@ -61,7 +61,18 @@ if [[ "$service" = "main" ]] ; then
   /usr/local/go/bin/go build -o /home/serj/serj-tubin-com/netlog-backup cmd/netlog_gd_backup/main.go
 else
   echo "--> restarting file box service ..."
-  sudo /bin/systemctl restart serj-tubin-file-box.service
+  if [[ -z "${SERJ_PASS:-}" ]]; then
+    set +e
+    # This SSH session is not a login shell, so the profile has not been loaded.
+    [[ -f "$HOME/.profile" ]] && source "$HOME/.profile"
+    [[ -z "${SERJ_PASS:-}" && -f "$HOME/.bashrc" ]] && source "$HOME/.bashrc"
+    set -e
+  fi
+  if [[ -z "${SERJ_PASS:-}" ]]; then
+    echo "SERJ_PASS is not set; cannot restart the file box service"
+    exit 1
+  fi
+  printf '%s\n' "$SERJ_PASS" | sudo -S -p '' /bin/systemctl restart serj-tubin-file-box.service
   echo "--> file box service restarted"
 fi
 
