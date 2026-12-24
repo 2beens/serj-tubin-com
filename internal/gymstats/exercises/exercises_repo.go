@@ -47,41 +47,70 @@ func (r *Repo) Add(ctx context.Context, exercise Exercise) (_ *Exercise, err err
 		tracing.EndSpanWithErrCheck(span, err)
 	}()
 
-	metadataJson, err := json.Marshal(exercise.Metadata)
+	metadataJSON, err := json.Marshal(exercise.Metadata)
 	if err != nil {
 		return nil, fmt.Errorf("marshal metadata: %w", err)
 	}
 
-	rows, err := r.db.Query(
-		ctx,
-		`INSERT INTO exercise 
-				(exercise_id, muscle_group, kilos, reps, metadata, created_at)
-				VALUES ($1, $2, $3, $4, $5, $6)
-			RETURNING id;`,
-		exercise.ExerciseID, exercise.MuscleGroup, exercise.Kilos, exercise.Reps, metadataJson, exercise.CreatedAt,
+	var idempotencyKey any
+	if exercise.IdempotencyKey != "" {
+		idempotencyKey = exercise.IdempotencyKey
+	}
+
+	// A repeat with the same key returns the row already stored. NULL keys are not unique.
+	var (
+		id            int
+		exerciseID    string
+		muscleGroup   string
+		kilos         int
+		reps          int
+		metadataBytes []byte
+		createdAt     time.Time
 	)
+	err = r.db.QueryRow(
+		ctx,
+		`WITH ins AS (
+			INSERT INTO exercise
+				(exercise_id, muscle_group, kilos, reps, metadata, created_at, idempotency_key)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)
+			ON CONFLICT (idempotency_key) DO NOTHING
+			RETURNING id, exercise_id, muscle_group, kilos, reps, metadata, created_at
+		)
+		SELECT id, exercise_id, muscle_group, kilos, reps, metadata, created_at FROM ins
+		UNION ALL
+		SELECT id, exercise_id, muscle_group, kilos, reps, metadata, created_at
+		FROM exercise
+		WHERE idempotency_key = $7
+			AND NOT EXISTS (SELECT 1 FROM ins)`,
+		exercise.ExerciseID,
+		exercise.MuscleGroup,
+		exercise.Kilos,
+		exercise.Reps,
+		metadataJSON,
+		exercise.CreatedAt,
+		idempotencyKey,
+	).Scan(&id, &exerciseID, &muscleGroup, &kilos, &reps, &metadataBytes, &createdAt)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 
-	if err := rows.Err(); err != nil {
+	metadata, err := metadataToStrings(metadataBytes, id)
+	if err != nil {
 		return nil, err
-	}
-
-	if !rows.Next() {
-		return nil, errors.New("unexpected error [no rows next]")
-	}
-
-	var id int
-	if err := rows.Scan(&id); err != nil {
-		return nil, fmt.Errorf("rows scan: %w", err)
 	}
 
 	span.SetAttributes(attribute.Int("exercise.id", id))
 
-	exercise.ID = id
-	return &exercise, nil
+	return &Exercise{
+		ID:             id,
+		ExerciseID:     exerciseID,
+		MuscleGroup:    muscleGroup,
+		Kilos:          kilos,
+		Reps:           reps,
+		CreatedAt:      createdAt,
+		Metadata:       metadata,
+		IdempotencyKey: exercise.IdempotencyKey,
+	}, nil
 }
 
 func (r *Repo) Update(ctx context.Context, exercise *Exercise) (err error) {

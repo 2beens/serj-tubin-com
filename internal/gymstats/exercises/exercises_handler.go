@@ -112,6 +112,10 @@ func (handler *Handler) HandleAdd(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "kilos and reps must be zero or positive", http.StatusBadRequest)
 		return
 	}
+	if !validIdempotencyKey(exercise.IdempotencyKey) {
+		http.Error(w, "invalid idempotency key", http.StatusBadRequest)
+		return
+	}
 
 	if exercise.CreatedAt.IsZero() {
 		exercise.CreatedAt = time.Now()
@@ -190,6 +194,21 @@ func (handler *Handler) HandleAdd(w http.ResponseWriter, r *http.Request) {
 
 	log.Debugf("new exercise added: %s", addedExJson)
 	pkg.WriteResponseBytes(w, pkg.ContentType.JSON, addedExJson, http.StatusCreated)
+}
+
+func validIdempotencyKey(key string) bool {
+	if key == "" {
+		return true
+	}
+	if len(key) > 64 {
+		return false
+	}
+	for _, r := range key {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '-' {
+			return false
+		}
+	}
+	return true
 }
 
 func (handler *Handler) HandleGet(w http.ResponseWriter, r *http.Request) {

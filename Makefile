@@ -106,6 +106,23 @@ compile: ## Compile for various OS and platforms
 	GOOS=freebsd GOARCH=386 go build -o $(BINARY_OUTPUT)/freebsd-386/main main.go
 	# ... Add other platforms as needed
 
+# Local site stack (backend, Vue, file box, URL shortener). Do not run next to docker/Makefile `up`.
+.PHONY: up-with-frontend
+up-with-frontend: ## Start backend, Vue, and URL shortener
+	$(MAKE) -C docker up-with-frontend
+
+.PHONY: down-with-frontend
+down-with-frontend: ## Stop and remove backend, Vue, and URL shortener
+	$(MAKE) -C docker down-with-frontend
+
+.PHONY: stop-with-frontend
+stop-with-frontend: ## Stop backend, Vue, and URL shortener
+	$(MAKE) -C docker stop-with-frontend
+
+.PHONY: logs-with-frontend
+logs-with-frontend: ## Follow logs for backend, Vue, and URL shortener
+	$(MAKE) -C docker logs-with-frontend
+
 .PHONY: organize-imports
 organize-imports: ## Organize imports for the whole project
 	# check if goimports-reviser is installed

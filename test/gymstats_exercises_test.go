@@ -768,3 +768,63 @@ func (s *IntegrationTestSuite) TestGymStats_Exercises() {
 		}
 	})
 }
+
+func (s *IntegrationTestSuite) TestGymStats_IdempotentAdd() {
+	ctx := context.Background()
+	const exerciseID = "idem_test"
+	_, err := s.dbPool.Exec(ctx, "DELETE FROM exercise WHERE exercise_id = $1", exerciseID)
+	require.NoError(s.T(), err)
+	defer func() {
+		_, err := s.dbPool.Exec(ctx, "DELETE FROM exercise WHERE exercise_id = $1", exerciseID)
+		require.NoError(s.T(), err)
+	}()
+
+	created := time.Now().Add(-2 * time.Minute).UTC().Truncate(time.Second)
+	meta := map[string]string{"env": "prod", "testing": "false"}
+	first := s.newExerciseRequest(ctx, exercises.Exercise{
+		ExerciseID:     exerciseID,
+		MuscleGroup:    "chest",
+		Kilos:          20,
+		Reps:           8,
+		CreatedAt:      created,
+		IdempotencyKey: "retry-key-1",
+		Metadata:       meta,
+	})
+	second := s.newExerciseRequest(ctx, exercises.Exercise{
+		ExerciseID:     exerciseID,
+		MuscleGroup:    "chest",
+		Kilos:          99,
+		Reps:           1,
+		CreatedAt:      time.Now(),
+		IdempotencyKey: "retry-key-1",
+		Metadata:       meta,
+	})
+	require.Equal(s.T(), first.ID, second.ID)
+	assert.Equal(s.T(), 20, second.Kilos)
+	assert.Equal(s.T(), 8, second.Reps)
+
+	var n int
+	err = s.dbPool.QueryRow(ctx, "SELECT count(*) FROM exercise WHERE idempotency_key = $1", "retry-key-1").Scan(&n)
+	require.NoError(s.T(), err)
+	assert.Equal(s.T(), 1, n)
+
+	s.newExerciseRequest(ctx, exercises.Exercise{
+		ExerciseID:  exerciseID,
+		MuscleGroup: "chest",
+		Kilos:       10,
+		Reps:        5,
+		CreatedAt:   created,
+		Metadata:    meta,
+	})
+	s.newExerciseRequest(ctx, exercises.Exercise{
+		ExerciseID:  exerciseID,
+		MuscleGroup: "chest",
+		Kilos:       12,
+		Reps:        5,
+		CreatedAt:   created,
+		Metadata:    meta,
+	})
+	err = s.dbPool.QueryRow(ctx, "SELECT count(*) FROM exercise WHERE exercise_id = $1 AND idempotency_key IS NULL", exerciseID).Scan(&n)
+	require.NoError(s.T(), err)
+	assert.Equal(s.T(), 2, n)
+}
