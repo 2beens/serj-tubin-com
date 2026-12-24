@@ -61,16 +61,7 @@ if [[ "$service" = "main" ]] ; then
   /usr/local/go/bin/go build -o /home/serj/serj-tubin-com/netlog-backup cmd/netlog_gd_backup/main.go
 else
   echo "--> restarting file box service ..."
-  if [[ -z "${SERJ_PASS:-}" ]]; then
-    # .bashrc returns immediately in a non-interactive shell, before SERJ_PASS is exported.
-    line=$(bash -lic 'printf "SERJ_PASS_VALUE=%s\n" "$SERJ_PASS"' 2>/dev/null | grep '^SERJ_PASS_VALUE=' | tail -n 1 || true)
-    SERJ_PASS=${line#SERJ_PASS_VALUE=}
-  fi
-  if [[ -z "${SERJ_PASS:-}" ]]; then
-    echo "SERJ_PASS is not set; cannot restart the file box service"
-    exit 1
-  fi
-  printf '%s\n' "$SERJ_PASS" | sudo -S -p '' /bin/systemctl restart serj-tubin-file-box.service
+  sudo /bin/systemctl restart serj-tubin-file-box.service
   echo "--> file box service restarted"
 fi
 
