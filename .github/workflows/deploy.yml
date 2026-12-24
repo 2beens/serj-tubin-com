@@ -5,19 +5,34 @@ on:
   release:
     types: [published]
 
+permissions: {}
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
 jobs:
   deploy-main-service:
     name: Services - run remote build and deploy script
     runs-on: ubuntu-latest
     steps:
-      - name: Execute remote SSH commands
-        uses: appleboy/ssh-action@master
-        with:
-          host: ${{ secrets.SSR2_HOST }}
-          port: ${{ secrets.SSR2_PORT }}
-          username: ${{ secrets.SSR2_USERNAME }}
-          key: ${{ secrets.SSR2_KEY_RSA }}
-          script: |
-            set -e
-            bash ${{ secrets.SSR2_REDEPLOY_SERVICE_SCRIPT }} mainservice ${{ github.event_name == 'release' && 'master' || github.ref_name }}
-            bash ${{ secrets.SSR2_REDEPLOY_SERVICE_SCRIPT }} filebox ${{ github.event_name == 'release' && 'master' || github.ref_name }}
+      - name: Deploy master over SSH
+        env:
+          SSH_HOST: ${{ secrets.SSR2_HOST }}
+          SSH_PORT: ${{ secrets.SSR2_PORT }}
+          SSH_USER: ${{ secrets.SSR2_USERNAME }}
+          SSH_KEY: ${{ secrets.SSR2_KEY_RSA }}
+          DEPLOY_SCRIPT: ${{ secrets.SSR2_REDEPLOY_SERVICE_SCRIPT }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.ssh"
+          printf '%s\n' "$SSH_KEY" > "$HOME/.ssh/deploy_key"
+          chmod 600 "$HOME/.ssh/deploy_key"
+          quoted=$(printf '%q' "$DEPLOY_SCRIPT")
+          ssh -i "$HOME/.ssh/deploy_key" \
+            -p "$SSH_PORT" \
+            -o StrictHostKeyChecking=accept-new \
+            -o IdentitiesOnly=yes \
+            "$SSH_USER@$SSH_HOST" \
+            "set -euo pipefail; bash ${quoted} mainservice master && bash ${quoted} filebox master"
+          rm -f "$HOME/.ssh/deploy_key"
