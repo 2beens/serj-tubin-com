@@ -22,7 +22,7 @@ jobs:
         uses: golangci/golangci-lint-action@v9
         with:
           args: --timeout=6m
-          version: v2.13.2
+          version: v2.16.0
 
   tests:
     name: Unit Tests
