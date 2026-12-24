@@ -62,11 +62,9 @@ if [[ "$service" = "main" ]] ; then
 else
   echo "--> restarting file box service ..."
   if [[ -z "${SERJ_PASS:-}" ]]; then
-    set +e
-    # This SSH session is not a login shell, so the profile has not been loaded.
-    [[ -f "$HOME/.profile" ]] && source "$HOME/.profile"
-    [[ -z "${SERJ_PASS:-}" && -f "$HOME/.bashrc" ]] && source "$HOME/.bashrc"
-    set -e
+    # .bashrc returns immediately in a non-interactive shell, before SERJ_PASS is exported.
+    line=$(bash -lic 'printf "SERJ_PASS_VALUE=%s\n" "$SERJ_PASS"' 2>/dev/null | grep '^SERJ_PASS_VALUE=' | tail -n 1 || true)
+    SERJ_PASS=${line#SERJ_PASS_VALUE=}
   fi
   if [[ -z "${SERJ_PASS:-}" ]]; then
     echo "SERJ_PASS is not set; cannot restart the file box service"
