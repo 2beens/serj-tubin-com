@@ -51,11 +51,35 @@
     - https://ui.honeycomb.io/serj-tubin-com/environments/test/send-data#
 
 ### Easiest way to run it: yes, Docker 🐳🐳🐳🐳
+Backend, Postgres, Redis, and the file service:
+
 ```sh
 cd docker
 make up
-# or make up-win on windows
 ```
+
+The whole site (that stack, plus the Vue frontend and the Rust URL shortener):
+
+```sh
+make up-with-frontend
+```
+
+Same target works from `docker/` as well. Stop it with `make down-with-frontend`. Logs: `make logs-with-frontend`.
+
+| | |
+|---|---|
+| Site | http://localhost:8080 |
+| API | http://localhost:9000 |
+| File box | http://localhost:1987 |
+| URL shortener | http://localhost:9001 |
+| Adminer | http://localhost:8088 |
+
+Do not run `make up` and `make up-with-frontend` at the same time. They bind the same ports.
+
+Log in on the site with the icon at the top right. Local Docker credentials:
+
+- username: `todo`
+- password: `todo`
 
 ### MCP
 * **Gymstats MCP** – [Model Context Protocol](https://modelcontextprotocol.io/) server for Cursor (and other MCP clients) when developing the **gymstats** app. Exposes three tools: DB schema for gymstats tables, exercises for a time range, exercise types. Mounted at `/mcp` on the main backend (Streamable HTTP); protected by optional MCP secret or session auth.

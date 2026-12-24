@@ -1,0 +1,148 @@
+# Local stack: Vue site + Go API + file box + Rust URL shortener.
+# From this directory: docker compose up --build
+# Site: http://localhost:8080  API: :9000  files: :1987  shortener: :9001  adminer: :8088
+
+name: serj-tubin-local
+
+networks:
+  app-network:
+    driver: bridge
+
+services:
+  frontend:
+    build:
+      context: ../../../serj-tubin-vue
+      dockerfile: Dockerfile
+      args:
+        VUE_APP_OUTPUT_DIR: dist
+        NODE_ENV: development
+        YARN_BUILD_SCRIPT: build-local
+    ports:
+      - "8080:80"
+    depends_on:
+      - mainservice
+      - fileservice
+      - urlshortener
+    networks:
+      - app-network
+
+  urlshortener:
+    build:
+      context: ../../../rust-url-shortener
+      dockerfile: Dockerfile
+    environment:
+      SERJ_REDIS_PASS: todo
+      RUS_REDIS_HOST: redis
+      LOG_FILE_PATH: /var/log/rust-url-shortener/output.log
+    command: ["/usr/local/bin/rust-url-shortener", "-host", "0.0.0.0", "-p", "1993"]
+    ports:
+      - "9001:1993"
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - app-network
+
+  mainservice:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+      args:
+        OPEN_WEATHER_API_KEY: todo
+        SERJ_TUBIN_COM_ADMIN_USERNAME: todo
+        SERJ_TUBIN_COM_ADMIN_PASSWORD_HASH: '$$2a$$14$$tqM9zVV1bSeI3e4mBW/8DuunsnoBoQwKBXeKASl4AXpALge3/WsXi'
+        SERJ_BROWSER_REQ_SECRET: todo
+        SERJ_GYMSTATS_IOS_APP_SECRET: todo
+        SERJ_REDIS_PASS: todo
+        OTEL_SERVICE_NAME: serj-tubin-com-docker-dev
+        HONEYCOMB_ENABLED: "false"
+        HONEYCOMB_API_KEY: ""
+        SENTRY_DSN: todo
+        SERJ_TUBIN_COM_SPOTIFY_CLIENT_ID: todo
+        SERJ_TUBIN_COM_SPOTIFY_CLIENT_SECRET: todo
+        SERJ_TUBIN_COM_SPOTIFY_AUTH_TOKEN: todo
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "9000:9000"
+      - "2112:2112"
+    networks:
+      - app-network
+
+  fileservice:
+    image: golang:1.27.1
+    depends_on:
+      redis:
+        condition: service_healthy
+    volumes:
+      - ../..:/go/src/serj-tubin-com-file-service
+      - file-service-data:/file-service-data
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        go build -o bin/file-service cmd/file_service/main.go
+        exec ./bin/file-service -host='0.0.0.0' -rhost='redis' -rootpath='/file-service-data' -log-to-stdout=true -log-file-path='/file-service-data/logs'
+    ports:
+      - "1987:1987"
+    networks:
+      - app-network
+    working_dir: /go/src/serj-tubin-com-file-service
+    environment:
+      SERJ_REDIS_PASS: todo
+      OTEL_SERVICE_NAME: serj-tubin-com-docker-dev
+      HONEYCOMB_ENABLED: "false"
+      HONEYCOMB_API_KEY: ""
+
+  postgres:
+    image: postgres:latest
+    volumes:
+      - ../../sql:/docker-entrypoint-initdb.d
+      - postgres-data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    networks:
+      - app-network
+    environment:
+      POSTGRES_DB: serj_blogs
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: admin
+      POSTGRES_HOST_AUTH_METHOD: trust
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d serj_blogs"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:latest
+    command: redis-server --appendonly yes --requirepass todo
+    volumes:
+      - redis-data:/data
+    ports:
+      - "6379:6379"
+    networks:
+      - app-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "todo", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  adminer:
+    image: adminer:latest
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8088:8080"
+    networks:
+      - app-network
+
+volumes:
+  postgres-data:
+  redis-data:
+  file-service-data:

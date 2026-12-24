@@ -1,5 +1,6 @@
 .PHONY: up down stop restart
 .PHONY: up-monitoring down-monitoring stop-monitoring
+.PHONY: up-with-frontend down-with-frontend stop-with-frontend logs-with-frontend
 .PHONY: logs-fileservice logs-main logs-all
 .PHONY: rebuild-fileservice rebuild-mainservice
 .PHONY: redis-cli clean
@@ -33,6 +34,22 @@ down-monitoring:
 stop-monitoring:
 	@echo "Stopping monitoring stack..."
 	@docker compose -f docker-compose.monitoring.yml stop
+
+# Vue + API + file box + URL shortener (do not run next to `up`; ports overlap)
+up-with-frontend:
+	@echo "Starting site stack (backend, frontend, url shortener)..."
+	@docker compose -f with-frontend-and-urlshortener/docker-compose.yml up --build -d
+
+down-with-frontend:
+	@echo "Stopping site stack..."
+	@docker compose -f with-frontend-and-urlshortener/docker-compose.yml down
+
+stop-with-frontend:
+	@echo "Stopping site stack..."
+	@docker compose -f with-frontend-and-urlshortener/docker-compose.yml stop
+
+logs-with-frontend:
+	@docker compose -f with-frontend-and-urlshortener/docker-compose.yml logs --follow
 
 # Combined operations
 up-all:
@@ -94,6 +111,10 @@ help:
 	@echo "  down-monitoring - Stop monitoring stack"
 	@echo "  up-all          - Start all services"
 	@echo "  down-all        - Stop all services"
+	@echo "  up-with-frontend    - Start backend, Vue, and URL shortener"
+	@echo "  down-with-frontend  - Stop and remove that stack"
+	@echo "  stop-with-frontend  - Stop that stack"
+	@echo "  logs-with-frontend  - Follow logs for that stack"
 	@echo "  logs-*          - View logs for specific services"
 	@echo "  rebuild-*       - Rebuild specific services"
 	@echo "  redis-cli       - Access Redis CLI"
