@@ -39,13 +39,15 @@ ALTER TABLE public.note OWNER TO postgres;
 -- Create exercise table, which will store the exercises (sets) performed
 CREATE TABLE public.exercise
 (
-    id           SERIAL PRIMARY KEY,
-    exercise_id  VARCHAR NOT NULL,
-    muscle_group VARCHAR NOT NULL,
-    kilos        INTEGER NOT NULL,
-    reps         INTEGER NOT NULL,
-    metadata     JSONB NOT NULL DEFAULT '{}',
-    created_at   TIMESTAMPTZ NOT NULL
+    id              SERIAL PRIMARY KEY,
+    exercise_id     VARCHAR NOT NULL,
+    muscle_group    VARCHAR NOT NULL,
+    kilos           INTEGER NOT NULL,
+    reps            INTEGER NOT NULL,
+    metadata        JSONB NOT NULL DEFAULT '{}',
+    created_at      TIMESTAMPTZ NOT NULL,
+    -- retry token from the browser; NULL on rows logged before offline sync
+    idempotency_key TEXT UNIQUE
 
     -- TODO: add fk constraint to exercise_type table after DB cleanup
     -- because there are exercises added from before, with invalid exercise_id

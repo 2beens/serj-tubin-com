@@ -157,6 +157,28 @@ func TestHandler_HandleAdd_NegativeKilos(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 }
 
+func TestHandler_HandleAdd_InvalidIdempotencyKey(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	h := exercises.NewHandler(NewMockexercisesRepo(ctrl))
+
+	body, err := json.Marshal(exercises.Exercise{
+		ExerciseID:     "ex",
+		MuscleGroup:    "legs",
+		Kilos:          10,
+		Reps:           8,
+		IdempotencyKey: "not a key",
+	})
+	require.NoError(t, err)
+
+	rec := httptest.NewRecorder()
+	req, err := http.NewRequest(http.MethodPost, "", bytes.NewReader(body))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+
+	h.HandleAdd(rec, req)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+}
+
 func TestHandler_HandleUpdate_NotFound(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	repoMock := NewMockexercisesRepo(ctrl)
