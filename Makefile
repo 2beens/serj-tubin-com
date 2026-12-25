@@ -4,16 +4,16 @@ REDIS_PASS ?= <skip>
 SERJ_ROOT_PATH = /var/tmp/serj-tubin-com/test_root
 
 # Targets for information and help
-.PHONY: info
-info:
-	@echo "This is supposed to be a small set of tools for my backend service."
-	@echo "Usage: make [TARGET]\n"
-	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-30s\033[0m %s\n", $$1, $$2}'
-
-.PHONY: help
+.PHONY: info help
+info: help
 help: ## Show available commands
-	@echo "Usage: make [TARGET]\n"
+	$(info Usage: make [TARGET])
+	$(info )
+ifeq ($(OS),Windows_NT)
+	@powershell.exe -NoProfile -Command "Get-Content Makefile | Sort-Object | ForEach-Object { if ($$_ -match '^([a-zA-Z_-]+):.*?## (.+)$$') { '{0,-30} {1}' -f $$Matches[1], $$Matches[2] } }"
+else
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-30s\033[0m %s\n", $$1, $$2}'
+endif
 
 # Database setup
 .PHONY: db-setup
@@ -110,6 +110,10 @@ compile: ## Compile for various OS and platforms
 .PHONY: up-with-frontend
 up-with-frontend: ## Start backend, Vue, and URL shortener
 	$(MAKE) -C docker up-with-frontend
+
+.PHONY: reload-with-frontend
+reload-with-frontend: ## Rebuild and restart the Go services and Vue in the running stack
+	$(MAKE) -C docker reload-with-frontend
 
 .PHONY: down-with-frontend
 down-with-frontend: ## Stop and remove backend, Vue, and URL shortener
