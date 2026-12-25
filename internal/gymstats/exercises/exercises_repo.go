@@ -508,7 +508,6 @@ func (r *Repo) GetProgressOverTime(ctx context.Context, muscleGroup string, exer
 	if len(exerciseIDs) == 1 {
 		whereConditions = append(whereConditions, fmt.Sprintf("exercise_id = $%d", argIndex))
 		args = append(args, exerciseIDs[0])
-		argIndex++
 	} else if len(exerciseIDs) > 1 {
 		placeholders := make([]string, len(exerciseIDs))
 		for i := range exerciseIDs {
@@ -650,7 +649,6 @@ func (r *Repo) GetProgressOverTimeForPeriod(ctx context.Context, muscleGroup str
 	if len(exerciseIDs) == 1 {
 		whereConditions = append(whereConditions, fmt.Sprintf("exercise_id = $%d", argIndex))
 		args = append(args, exerciseIDs[0])
-		argIndex++
 	} else if len(exerciseIDs) > 1 {
 		placeholders := make([]string, len(exerciseIDs))
 		for i := range exerciseIDs {
@@ -790,7 +788,6 @@ func (r *Repo) GetProgressionRate(ctx context.Context, muscleGroup string, exerc
 	if len(exerciseIDs) == 1 {
 		currentConditions = append(currentConditions, fmt.Sprintf("exercise_id = $%d", argIndex))
 		currentArgs = append(currentArgs, exerciseIDs[0])
-		argIndex++
 	} else if len(exerciseIDs) > 1 {
 		placeholders := make([]string, len(exerciseIDs))
 		for i := range exerciseIDs {
@@ -843,7 +840,6 @@ func (r *Repo) GetProgressionRate(ctx context.Context, muscleGroup string, exerc
 	if len(exerciseIDs) == 1 {
 		pastConditions = append(pastConditions, fmt.Sprintf("exercise_id = $%d", pastArgIndex))
 		pastArgs = append(pastArgs, exerciseIDs[0])
-		pastArgIndex++
 	} else if len(exerciseIDs) > 1 {
 		placeholders := make([]string, len(exerciseIDs))
 		for i := range exerciseIDs {
