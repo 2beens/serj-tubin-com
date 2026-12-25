@@ -1,6 +1,6 @@
 .PHONY: up down stop restart
 .PHONY: up-monitoring down-monitoring stop-monitoring
-.PHONY: up-with-frontend down-with-frontend stop-with-frontend logs-with-frontend
+.PHONY: up-with-frontend reload-with-frontend down-with-frontend stop-with-frontend logs-with-frontend
 .PHONY: logs-fileservice logs-main logs-all
 .PHONY: rebuild-fileservice rebuild-mainservice
 .PHONY: redis-cli clean
@@ -39,6 +39,12 @@ stop-monitoring:
 up-with-frontend:
 	@echo "Starting site stack (backend, frontend, url shortener)..."
 	@docker compose -f with-frontend-and-urlshortener/docker-compose.yml up --build -d
+
+# The file service compiles mounted sources on startup. Restart it to keep its Go cache.
+reload-with-frontend:
+	@docker compose -f with-frontend-and-urlshortener/docker-compose.yml build mainservice frontend
+	@docker compose -f with-frontend-and-urlshortener/docker-compose.yml restart fileservice
+	@docker compose -f with-frontend-and-urlshortener/docker-compose.yml up -d --no-deps --force-recreate mainservice frontend
 
 down-with-frontend:
 	@echo "Stopping site stack..."
@@ -112,6 +118,7 @@ help:
 	@echo "  up-all          - Start all services"
 	@echo "  down-all        - Stop all services"
 	@echo "  up-with-frontend    - Start backend, Vue, and URL shortener"
+	@echo "  reload-with-frontend - Rebuild and restart Go services and Vue in the running stack"
 	@echo "  down-with-frontend  - Stop and remove that stack"
 	@echo "  stop-with-frontend  - Stop that stack"
 	@echo "  logs-with-frontend  - Follow logs for that stack"
